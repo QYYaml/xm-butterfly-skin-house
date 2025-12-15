@@ -1,0 +1,1481 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>美化自助下载（用户/管理员一体）</title>
+<style>
+:root{--bg:#0d1117;--card:#111827;--mut:#9aa7b2;--fg:#e6eef7;--ok:#4ade80;--bad:#ff6b6b;--warn:#fbbf24;}
+*{box-sizing:border-box} body{margin:0;font-family:ui-sans-serif,system-ui,"PingFang SC","Microsoft YaHei";background:var(--bg);color:var(--fg)}
+.wrap{max-width:1024px;margin:0 auto;padding:16px}
+h1{font-size:18px;margin:6px 0 12px}
+.card{background:var(--card);border:1px solid rgba(255,255,255,.08);border-radius:14px;padding:14px;margin-bottom:12px}
+.row{display:flex;gap:12px;flex-wrap:wrap}
+.grow{flex:1 1 320px}
+label{display:block;font-size:12px;color:var(--mut);margin:8px 0 6px}
+input,textarea,select{width:100%;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.16);color:var(--fg);padding:10px;border-radius:10px;outline:none}
+textarea{min-height:120px;resize:vertical}
+button{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.18);color:var(--fg);padding:9px 12px;border-radius:10px;cursor:pointer}
+button.primary{background:rgba(74,222,128,.14);border-color:rgba(74,222,128,.3)}
+button.danger{background:rgba(255,107,107,.14);border-color:rgba(255,107,107,.32)}
+button:disabled{opacity:.45;cursor:not-allowed}
+/* 管理员列表左侧那个小删除按钮：很小一颗，不抢 UI */
+button.tiny-danger{
+  padding:2px 6px;
+  margin-left:6px;
+  font-size:10px;
+  border-radius:999px;
+  border:1px solid rgba(255,107,107,.5);
+  background:transparent;
+  color:var(--bad);
+}
+.muted{color:var(--mut);font-size:12px}
+.pill{display:inline-block;font-size:12px;padding:3px 8px;border-radius:999px;border:1px solid rgba(255,255,255,.14);margin-left:8px}
+.ok{color:var(--ok);border-color:rgba(74,222,128,.35)} .bad{color:var(--bad);border-color:rgba(255,107,107,.35)} .warn{color:var(--warn);border-color:rgba(251,191,36,.35)}
+.list{max-height:380px;overflow:auto;border:1px solid rgba(255,255,255,.10);border-radius:10px}
+.item{padding:10px 12px;border-bottom:1px solid rgba(255,255,255,.08);display:flex;justify-content:space-between;gap:10px;align-items:center}
+.item:last-child{border-bottom:none}
+.actions{display:flex;gap:8px;flex-wrap:wrap}
+.tabs{display:flex;gap:8px;margin-bottom:10px}
+.tab{padding:8px 10px;border-radius:10px;border:1px solid rgba(255,255,255,.14);cursor:pointer}
+.tab.on{background:rgba(255,255,255,.10)}
+hr{border:none;border-top:1px solid rgba(255,255,255,.10);margin:12px 0}
+#adminThemeList .item {
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  padding:4px 6px;
+  border-bottom:1px solid rgba(255,255,255,.06);
+}
+#adminThemeList .btnDelTheme {
+  background:#823;
+  color:#fff;
+  border:none;
+  padding:3px 8px;
+  border-radius:4px;
+  cursor:pointer;
+}
+</style>
+<script>
+/* 可选：?reset=1 时清空站点本地数据，防旧垃圾干扰 */
+(function(){
+  // 仅管理员会话显示（不是 admin 就直接不创建按钮）
+  function isAdmin(){
+    const keys=["mx_session_v2","__session","SESSION","mx_sess","K_SESSION"];
+    for(const k of keys){
+      try{
+        const s=JSON.parse(localStorage.getItem(k)||"null");
+        if(s && s.role==="admin" && (!s.exp || (Date.now()/1000)<s.exp)) return true;
+      }catch{}
+    }
+    return false;
+  }
+  if(!isAdmin()) return;
+  // 仅在 ?setup=1 时显示应急按钮（用户端完全看不到）
+  if (!/([?&])setup=1(&|$)/.test(location.search)) return;
+  const p=new URLSearchParams(location.search);
+  if(p.get('reset')==='1'){ localStorage.clear(); alert('已清空本地数据，刷新中'); location.href=location.pathname; }
+})();
+</script>
+<!-- ====== 离线应急后台：?setup=1 打开，不走登录 ====== -->
+<script>
+(function () {
+  const qs = new URLSearchParams(location.search);
+  if (qs.get('setup') !== '1') return; // 只有 ?setup=1 才显示
+
+  // 样式
+  const style = document.createElement('style');
+  style.textContent = `
+  #mxSetup{position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:99999;display:flex;align-items:center;justify-content:center;}
+  #mxCard{width:min(720px,94vw);max-height:90vh;overflow:auto;background:#10151a;border:1px solid #2a3b4a;border-radius:12px;padding:18px 18px 24px;color:#e8f0ff;font-size:14px;box-shadow:0 20px 50px rgba(0,0,0,.45)}
+  #mxCard h2{margin:0 0 8px;font-size:18px}
+  .mxRow{margin:12px 0}
+  .mxRow input[type=file]{width:100%}
+  .mxBtn{cursor:pointer;margin-right:10px;padding:8px 12px;border-radius:8px;border:1px solid #334b63;background:#15202b;color:#e8f0ff}
+  .mxBtn:hover{background:#1b2936}
+  #mxLog{white-space:pre-wrap;background:#0b1218;border:1px dashed #2a3b4a;border-radius:8px;padding:10px;min-height:64px}
+  `;
+  document.head.appendChild(style);
+
+  // 面板
+  const wrap = document.createElement('div');
+  wrap.id = 'mxSetup';
+  wrap.innerHTML = `
+    <div id="mxCard">
+      <h2>应急管理员面板（离线）</h2>
+      <div class="mxRow">用途：<b>先导入用户名单</b> → 此面板 → 正常用 QQ+口令 登录。</div>
+      <div class="mxRow">
+        <div style="opacity:.8">CSV 格式：<code>qq,phrase,role,status,note</code>（首行标题可有可无）</div>
+      </div>
+      <div class="mxRow">
+        <input id="mxCsv" type="file" accept=".csv,text/csv">
+      </div>
+      <div class="mxRow">
+        <button id="mxImport" class="mxBtn">导入/覆盖 users.csv</button>
+        <button id="mxExport" class="mxBtn">导出备份 users-export.json</button>
+        <button id="mxClear"  class="mxBtn">清空所有用户</button>
+        <button id="mxClose"  class="mxBtn">完成并关闭</button>
+      </div>
+      <div class="mxRow" id="mxLog"></div>
+      <div class="mxRow" style="opacity:.7">写入位置：同时写入多个 key，最大兼容（__moxie_users_v1 / users_v1 / __users / TG_USERS）。短语将自动计算 <code>phraseHash</code>。</div>
+    </div>
+  `;
+  document.body.appendChild(wrap);
+
+  const KEYS = ['mx_users_v2','__moxie_users_v1','users_v1','__users','TG_USERS'];
+  const log = (...args)=>{ const box=document.getElementById('mxLog'); box.textContent += args.join(' ') + '\n'; };
+
+  async function sha256Hex(str){
+    const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(str||''));
+    return Array.from(new Uint8Array(buf)).map(b=>b.toString(16).padStart(2,'0')).join('');
+  }
+
+  function download(name, text){
+    const a=document.createElement('a');
+    a.href=URL.createObjectURL(new Blob([text],{type:'application/json'}));
+    a.download=name; a.click(); URL.revokeObjectURL(a.href);
+  }
+
+  function parseCSV(text){
+    // 极简 CSV：按行切，逗号分列；支持全角逗号；去掉首行标题；忽略空行
+    const lines = text.replace(/\r/g,'').split('\n').map(s=>s.trim()).filter(Boolean);
+    if (!lines.length) return [];
+    const out = [];
+    for (let i=0;i<lines.length;i++){
+      const raw = lines[i].replace(/，/g,',');
+      const cols = raw.split(',').map(s=>s.trim());
+      if (i===0 && (/qq/i.test(cols[0]) || /phrase/i.test(cols[1]))) continue; // 跳过标题
+      const [qq, phrase, role='user', status='active', note=''] = cols;
+      if(!/^\d{5,}$/.test(qq)) continue;
+      out.push({qq, phrase, role, status, note});
+    }
+    return out;
+  }
+
+  async function importUsersFromCSV(file){
+    const text = await file.text();
+    const list = parseCSV(text);
+    if (!list.length){ log('❌ CSV 为空或格式不对'); return; }
+
+    // 计算 hash，构造用户对象
+    const users = [];
+    for (const u of list){
+      const hash = await sha256Hex(u.phrase);
+      users.push({
+        qq: u.qq,
+        phrase: u.phrase,
+        phraseHash: hash,
+        role: (u.role||'user').toLowerCase(),
+        status: (u.status||'active').toLowerCase(),
+        note: u.note||'',
+        created: Date.now()
+      });
+    }
+    // 同步写入多个 key
+    KEYS.forEach(k=>localStorage.setItem(k, JSON.stringify(users)));
+    log(`✅ 导入成功：${users.length} 条`);
+  }
+
+  document.getElementById('mxImport').onclick = async ()=>{
+    const f = document.getElementById('mxCsv').files[0];
+    if(!f){ log('请先选择 users.csv'); return; }
+    try{ await importUsersFromCSV(f); }catch(e){ log('❌ 导入异常：', e.message); }
+  };
+
+  document.getElementById('mxExport').onclick = ()=>{
+    for(const k of KEYS){
+      const val = localStorage.getItem(k);
+      if(val){ download('users-export.json', val); log(`已导出来自 ${k} 的备份`); return; }
+    }
+    log('未找到任何用户数据可导出');
+  };
+
+  document.getElementById('mxClear').onclick = ()=>{
+    KEYS.forEach(k=>localStorage.removeItem(k));
+    log('🧹 已清空所有候选 key 的用户数据');
+  };
+
+  document.getElementById('mxClose').onclick = ()=>{ wrap.remove(); };
+})();
+</script>
+</head>
+<body>
+<div class="wrap">
+
+  <!-- 登录页 -->
+  <div id="loginView" class="card">
+    <h1>登录</h1>
+    <div class="muted">方式：<b>账号（QQ） + 私人口令</b></div>
+    <label>QQ 号</label>
+    <input id="qqInput" placeholder="例如：QQ号" inputmode="numeric" />
+    <label>那段话（口令）</label>
+    <input id="phraseInput" placeholder="至少 6 个字符，建议更长" />
+    <div class="actions" style="margin-top:10px">
+      <button id="btnLogin" class="primary">进入</button>
+    </div>
+    <div id="loginMsg" class="muted" style="margin-top:8px"></div>
+    <hr/>
+    <div class="muted">注：第一次使用需要管理员先导入用户名单与美化清单。</div>
+  </div>
+  <!-- 主界面 -->
+  <div id="appView" style="display:none">
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <div>
+          <b id="hello">欢迎</b>
+          <span id="roleBadge" class="pill warn">user</span>
+        </div>
+        <div class="actions">
+          <button id="btnLogout">退出</button>
+        </div>
+      </div>
+      <div class="tabs">
+        <div id="tabUser" class="tab on">用户模式</div>
+        <div id="tabAdmin" class="tab" style="display:none">管理员模式</div>
+      </div>
+    </div>
+
+    <!-- 用户模式 -->
+    <div id="userPanel" class="card">
+      <b>美化列表</b>
+      <div style="margin:10px 0; display:flex; gap:10px;">
+  <input id="themeSearch" placeholder="搜索主题 / 作者 / 标签 / 备注…"
+    style="flex:1;padding:10px 12px;border-radius:10px;border:1px solid rgba(255,255,255,.15);background:rgba(255,255,255,.04);color:inherit;">
+  <button id="btnClearThemeSearch">清空</button>
+</div>
+      <div class="muted">仅显示主题名。点击下载即自动生成属于你的美化版本。</div>
+      <div class="list" id="themesList"></div>
+      <div id="userMsg" class="muted" style="margin-top:8px"></div>
+    </div>
+
+    <!-- 管理员模式 -->
+    <div id="adminPanel" class="card" style="display:none">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <b>管理员面板</b>
+        <span class="pill ok">admin</span>
+      </div>
+
+      <!-- 导入用户 -->
+      <hr/>
+      <b>导入用户名单（CSV）</b>
+      <div class="muted">格式：<code>qq,phrase,role,status,note</code>（导入后口令会立刻做 hash 保存，不留明文）</div>
+      <input id="usersFile" type="file" accept="*/*,.csv,.txt,text/*" />
+      <div class="actions" style="margin-top:8px">
+        <button id="btnImportUsers" class="primary">导入/覆盖</button>
+        <button id="btnExportUsers">导出（不含口令明文）</button>
+        <button id="btnClearUsers" class="danger">清空用户库</button>
+      </div>
+      <div id="adminUsersMsg" class="muted" style="margin-top:6px"></div>
+      <!-- 导入美化 -->
+      <hr/>
+      <b>美化清单</b>
+      <div class="muted">两种导入方式：① 直接导入 <code>themes.json</code>（数组）；② 多选导入多个单个主题的 JSON 自动生成清单。</div>
+      <div class="actions" style="margin-top:8px">
+        <input id="themesFile" type="file" accept="*/*,.json,application/json,text/*" />
+        <button id="btnLoadThemes" class="primary">导入 themes.json</button>
+        <button id="btnClearThemes" class="danger">清空美化</button>
+      </div>
+      <div class="actions" style="margin-top:8px">
+        <input id="themesFilesBatch" type="file" multiple accept="*/*,.json,application/json,text/*" />
+        <button id="btnBatchThemes" class="primary">多选单文件 → 生成清单</button>
+        <button id="btnDownloadThemesJson">下载当前 themes.json</button>
+      </div>
+      <div id="adminThemesMsg" class="muted" style="margin-top:6px"></div>
+
+      <!-- 搜索/操作 -->
+      <hr/>
+      <b>用户搜索/操作</b>
+      <div class="actions" style="margin-top:8px">
+        <input id="searchInput" placeholder="按 QQ 或备注搜索" />
+        <button id="btnSearch">搜索</button>
+      </div>
+      <div class="list" id="searchList" style="margin-top:8px"></div>
+      <!-- 美化管理开关 -->
+<hr/>
+<div class="actions" style="margin-top:8px">
+  <button id="btnToggleThemeDelete">🧹 开启美化删除</button>
+</div>
+      
+      <!-- 解析模块 -->
+      <hr/>
+     <b>解析“带壳主题”识别信息</b>
+<div class="muted">上传任意“带壳”的主题 JSON，系统会解出隐藏的识别信息并匹配到名单。</div>
+<div class="actions" style="margin-top:8px">
+  <input id="parseFile" type="file" accept="*/*,.json,application/json,text/*" />
+  <button id="btnParse" class="primary">解析JSON</button>
+</div>
+<hr/>
+<b>解析CSS（酒馆复制 / 包装过后的 JSON 文本）</b>
+<div class="muted">
+  直接把酒馆里复制出来的 CSS，或者包装过后的 JSON 文本整体粘贴到下面，再点“解析CSS”。
+</div>
+<textarea id="cssPaste" placeholder="在这里粘贴 CSS 或 JSON 文本"></textarea>
+
+<div class="actions" style="margin-top:8px">
+  <button id="btnParseCSS" class="primary">解析CSS</button>
+  <button id="btnParseCSSFromFile">从上面的文件解析CSS</button>
+  <button id="btnClearCSS">清空</button>
+</div>
+<div id="parseMsg" class="muted" style="margin-top:6px"></div>
+
+<script>
+/* ========= 常量Key ========= */
+const K_USERS = "mx_users_v2";        // qq -> {qq, phrase_hash, salt, role, status, note}
+const K_THEMES = "mx_themes_v2";      // [{id,name,filename,content}, ...]
+const K_SESSION = "mx_session_v2";    // {qq, role, exp}
+const SESSION_TTL = 86400;            // 24h
+
+/* ========= 工具 ========= */
+const $ = (id)=>document.getElementById(id);
+const now = ()=>Math.floor(Date.now()/1000);
+function toast(id,msg){ const el=$(id); if(el) el.textContent=msg; }
+function download(filename, text){
+  const blob=new Blob([text],{type:"application/json"});
+  const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download=filename;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href),500);
+}
+async function readText(file){ return await file.text(); }
+function safeParse(text){ try{return {ok:true,v:JSON.parse(text)}}catch(e){return {ok:false,err:String(e)}} }
+/* ========= KDF/Hash ========= */
+async function pbkdf2Hash(phrase, saltB64, iters=100000){
+  const enc=new TextEncoder();
+  const salt = saltB64 ? Uint8Array.from(atob(saltB64),c=>c.charCodeAt(0)) : crypto.getRandomValues(new Uint8Array(16));
+  const keyMat = await crypto.subtle.importKey("raw", enc.encode(phrase), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({name:"PBKDF2", hash:"SHA-256", salt, iterations:iters}, keyMat, 256);
+  const b64url = (buf)=> {
+    const bytes=new Uint8Array(buf); let bin=""; bytes.forEach(b=>bin+=String.fromCharCode(b));
+    return btoa(bin).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
+  };
+  const hash=b64url(bits); const saltOut=btoa(String.fromCharCode(...salt));
+  return {hash, salt: saltOut};
+}
+/* ========= 第三重：CSS 颜色隐写工具（写壳 + 解析共用） ========= */
+// base64url 编码 / 解码（字符串级）
+function _b64uEncode(str){
+  return btoa(unescape(encodeURIComponent(str)))
+    .replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
+}
+function _b64uDecode(b64u){
+  return decodeURIComponent(escape(atob(
+    b64u.replace(/-/g,"+").replace(/_/g,"/")
+  )));
+}
+
+// 构造 CSS 核心指纹：{q,h,ts,v} 反转 + base64url
+function buildCssCoreToken(qq, short){
+  const payload = { q: qq, h: short || "na", ts: Date.now(), v: 3 };
+  const rev = JSON.stringify(payload).split("").reverse().join("");
+  return _b64uEncode(rev);
+}
+
+// 文本 → bit 串，加两字节校验
+function _strToBitsWithCheck(s){
+  const te = new TextEncoder();
+  const by = te.encode(s);
+  let bits = "";
+  for(const b of by) bits += b.toString(2).padStart(8,"0");
+  const sum = by.reduce((a,b)=>(a+b)&255,0);
+  bits += sum.toString(2).padStart(8,"0");
+  bits += ((sum^0xA5)&255).toString(2).padStart(8,"0");
+  return bits;
+}
+function _bitsToBytes(bits){
+  const out=[];
+  for(let i=0;i+7<bits.length;i+=8){
+    out.push(parseInt(bits.slice(i,i+8),2));
+  }
+  return new Uint8Array(out);
+}
+function _tryRecoverStringFromBits(bits){
+  const td = new TextDecoder();
+  const by = _bitsToBytes(bits);
+  for(let len=by.length; len>=4; len--){
+    const pay = by.slice(0,len-2);
+    const s1 = by[len-2], s2 = by[len-1];
+    const sum = pay.reduce((a,b)=>(a+b)&255,0);
+    if(s1===sum && s2===((sum^0xA5)&255)){
+      try{ return td.decode(pay); }catch(e){}
+    }
+  }
+  return null;
+}
+
+// 在 #RRGGBB 颜色中隐写：只改蓝色分量的最低位（±1）
+function embedCoreIntoCssText(cssText, core){
+  if(!cssText || typeof cssText!=="string"){
+    return { ok:false, css:cssText, wrote:0 };
+  }
+  const bits = _strToBitsWithCheck(core);
+  let bi = 0;
+
+  const out = cssText.replace(/#([0-9a-fA-F]{6})\b/g, (m,hex)=>{
+    if(bi >= bits.length) return m;
+    let n = parseInt(hex,16);
+    let r = (n>>16)&255, g=(n>>8)&255, b=n&255;
+
+    const want = bits[bi++]==="1" ? 1 : 0;
+    if((b&1)!==want){
+      b = (b===255) ? 254 : (b+1);
+    }
+    const nn = (r<<16)|(g<<8)|b;
+    return "#"+nn.toString(16).padStart(6,"0");
+  });
+
+  return { ok: bi>0, css: out, wrote: bi };
+}
+
+// 从 CSS 文本里把指纹读出来（只看 #RRGGBB）
+function decodeCoreFromCssText(cssText, maxBits=8192){
+  if(!cssText || typeof cssText!=="string") return null;
+  // 优先：从注释中找 core（用于 .mx-tweak::before 写法）
+  const cm = cssText.match(/\/\*([A-Za-z0-9\-_]{40,})\*\//);
+  if(cm && cm[1]){
+    return cm[1];
+  }
+  let rawBits = "";
+  const matches = cssText.match(/#([0-9a-fA-F]{6})\b/g) || [];
+  for(const m of matches){
+    const hex = m.slice(1);
+    const n = parseInt(hex,16);
+    const b = n & 255;
+    rawBits += (b&1) ? "1" : "0";
+    if(rawBits.length >= maxBits) break;
+  }
+  for(let L=Math.min(rawBits.length,maxBits); L>=32; L--){
+    const s = _tryRecoverStringFromBits(rawBits.slice(0,L));
+    if(s) return s;
+  }
+  return null;
+}
+
+// —— 第三重隐蔽写壳：藏在正常规则中间，不露痕迹 —— //
+function embedCoreIntoThemeObject(obj, core){
+  if(!obj || typeof obj!=="object") return {touched:0, wroteTotal:0};
+  const keys=["css","custom_css","stylesheet","customCSS","customCss"];
+  let wroteTotal=0, touched=0;
+
+  // 1️⃣ 找一个目标字段（有就用，没有就造）
+  let targetKey = keys.find(k => typeof obj[k]==="string") || "css";
+  if(typeof obj[targetKey] !== "string") obj[targetKey] = "";
+
+  // 2️⃣ 构造一个极不显眼的规则，把 core 藏进注释里
+  const stealthRule = `\n.mx-tweak::before{content:"";/*${core}*/display:none;}`;
+
+  // 3️⃣ 把规则塞进 CSS 中间（不是开头也不是结尾）
+  const css = obj[targetKey];
+  const mid = Math.floor(css.length / 2);
+  obj[targetKey] = css.slice(0, mid) + stealthRule + css.slice(mid);
+
+  // 4️⃣ 顺带尝试隐写蓝通道（颜色位够才写，不强行造色）
+  for(const k of keys){
+    if(typeof obj[k]==="string" && obj[k].length){
+      const r = embedCoreIntoCssText(obj[k], core);
+      if(r.ok){
+        obj[k] = r.css;
+        wroteTotal += r.wrote;
+        touched++;
+      }
+    }
+  }
+  return {touched, wroteTotal};
+}
+/* ========= 数据存取 ========= */
+function loadUsers(){ try{ return JSON.parse(localStorage.getItem(K_USERS)||"{}") }catch{ return {} } }
+function saveUsers(map){ localStorage.setItem(K_USERS, JSON.stringify(map)) }
+function loadThemes(){ try{ return JSON.parse(localStorage.getItem(K_THEMES)||"[]") }catch{ return [] } }
+function saveThemes(arr){ localStorage.setItem(K_THEMES, JSON.stringify(arr)) }
+function loadSession(){ try{ return JSON.parse(localStorage.getItem(K_SESSION)||"null") }catch{ return null } }
+function saveSession(s){ localStorage.setItem(K_SESSION, JSON.stringify(s)) }
+function clearSession(){ localStorage.removeItem(K_SESSION) }
+
+/* ========= 会话/视图 ========= */
+let EPHEMERAL_PHRASE = ""; // 内存保存，刷新丢失
+
+function setRoleUI(role){
+  $("roleBadge").textContent = role||"user";
+  $("roleBadge").className = "pill " + (role==="admin"?"ok":"warn");
+  $("tabAdmin").style.display = (role==="admin") ? "inline-block" : "none";
+  // 默认显示用户模式
+  showPanel("user");
+}
+function showView(which){
+  $("loginView").style.display = (which==="login")?"block":"none";
+  $("appView").style.display   = (which==="app")  ?"block":"none";
+}
+
+function showPanel(which){
+  $("userPanel").style.display  = (which==="user") ?"block":"none";
+  $("adminPanel").style.display = (which==="admin")?"block":"none";
+  // tab 状态
+  $("tabUser").classList.toggle("on", which==="user");
+  $("tabAdmin").classList.toggle("on", which==="admin");
+}
+
+/* ========= 登录 ========= */
+$("btnLogin").onclick = async ()=>{
+  const qq = $("qqInput").value.trim();
+  const phrase = $("phraseInput").value;
+  if(!/^\d{5,12}$/.test(qq)){ toast("loginMsg","QQ 格式不对"); return; }
+  if(!phrase || phrase.length<6){ toast("loginMsg","口令太短"); return; }
+
+  const users = loadUsers();
+  const rec = users[qq];
+  if(!rec){ toast("loginMsg","不在名单"); return; }
+  if(rec.status==="banned"){ toast("loginMsg","账号已禁用"); return; }
+
+  const {hash} = await pbkdf2Hash(phrase, rec.salt);
+  if(hash!==rec.phrase_hash){ toast("loginMsg","口令不正确"); return; }
+
+  EPHEMERAL_PHRASE = phrase; // 仅会话期使用
+  const role = rec.role||"user";
+  const s = { qq, role, exp: now()+SESSION_TTL };
+  saveSession(s);
+
+  $("hello").textContent = "欢迎：来到易碎蝶的美化小窝";
+  setRoleUI(role);
+  showView("app");
+  renderThemes(); // 刷新用户列表
+  toast("loginMsg","");
+};
+
+
+/* ========= 每次打开都从登录页开始，不自动恢复会话 ========= */
+(function restore(){
+  // 清掉任何旧会话：防止之前登录过的人被自动放行
+  clearSession();
+  // 统一回到登录界面，让每个人都重新填 QQ + 口令
+  showView("login");
+})();
+
+/* ========= Tab 切换 ========= */
+$("tabUser").onclick = ()=>showPanel("user");
+$("tabAdmin").onclick = ()=>showPanel("admin");
+
+/* ========= 用户模式：渲染与下载（加壳） ========= */
+function renderThemes(){
+  const list = $("themesList");
+  list.innerHTML = "";
+
+  let themes = loadThemes();
+  if (!themes.length){
+    list.innerHTML = `<div class="item"><small>还没有导入美化清单</small></div>`;
+    return;
+  }
+
+  // 先看当前是不是管理员
+  const s = loadSession();
+  const isAdmin = !!(s && s.role === "admin");
+
+  // 搜索关键字
+  const kw = ($("themeSearch")?.value || "").trim().toLowerCase();
+  themes = themes.filter(t=>{
+    if (!kw) return true;
+    const txt = [
+      t.name, t.title, t.author,
+      t.tags?.join?.(" "),
+      t.note, t.notes, t.desc, t.description
+    ].join(" ").toLowerCase();
+    return txt.includes(kw);
+  });
+
+  themes.forEach((t, idx)=>{
+    const it   = document.createElement("div");
+    it.className = "item";
+
+    const left = document.createElement("div");
+    left.innerHTML = `<b>${t.name || ("主题" + (idx+1))}</b>`;
+
+    const right = document.createElement("div");
+    right.className = "actions";
+
+    // 下载按钮：所有人都有
+    const btnDown = document.createElement("button");
+    btnDown.textContent = "下载";
+    btnDown.onclick = ()=>downloadWithShell(t);
+    right.appendChild(btnDown);
+
+    // 删除按钮：只有【管理员 + deleteMode=true】时才显示
+    if (isAdmin && deleteMode){
+      const btnDel = document.createElement("button");
+      btnDel.textContent = "删除";
+      btnDel.className   = "danger";
+      btnDel.style.marginLeft = "4px";
+
+      btnDel.onclick = ()=>{
+        if (!confirm("确定删除这个美化吗？")) return;
+
+        const all = loadThemes();
+        const target = JSON.stringify(t);
+        const kept = all.filter(x => JSON.stringify(x) !== target);
+
+        saveThemes(kept);
+        renderThemes();
+        toast("adminThemesMsg", "已删除一个美化");
+      };
+
+      right.appendChild(btnDel);
+    }
+
+    it.appendChild(left);
+    it.appendChild(right);
+    list.appendChild(it);
+  });
+}
+
+function b64uFromString(str){
+  return btoa(unescape(encodeURIComponent(str))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
+}
+function stringFromB64u(b64u){
+  return decodeURIComponent(escape(atob(b64u.replace(/-/g,"+").replace(/_/g,"/"))));
+}
+
+/* 壳编码：把 {q,h,ts,v} 反转+base64url，落到 __x 字段，看起来像乱码 */
+async function buildShellToken(qq){
+  const users=loadUsers(); const rec=users[qq];
+  // 用会话口令 + 导入时保存的 salt 生成短指纹（不暴露明文）
+  let short = "na";
+  if(EPHEMERAL_PHRASE && rec?.salt){
+    const {hash}=await pbkdf2Hash(EPHEMERAL_PHRASE, rec.salt);
+    short = hash.slice(0,16);
+  }
+  const payload = { q: qq, h: short, ts: Date.now(), v: 1 };
+  const rev = JSON.stringify(payload).split("").reverse().join("");
+  const token = b64uFromString(rev) + "." + Math.random().toString(36).slice(2,6);
+  return token;
+}
+async function downloadWithShell(theme){
+  const s = loadSession();
+  if(!s){
+    toast("userMsg","请重新登录");
+    return;
+  }
+
+  // 第一重：原来的 token 壳（__x）
+  const token = await buildShellToken(s.qq);
+  const content = (theme.content && typeof theme.content==="object")
+    ? JSON.parse(JSON.stringify(theme.content))
+    : {};
+
+  // 注入隐藏字段（名短、不显眼）
+  content["__x"] = token;
+
+  // 第三重：CSS 颜色隐写指纹（酒馆复制 / 二次包装也会带走）
+  try{
+    const users = loadUsers();
+    const rec = users[s.qq];
+    let short = "na";
+    if(EPHEMERAL_PHRASE && rec?.salt){
+      const r = await pbkdf2Hash(EPHEMERAL_PHRASE, rec.salt);
+      short = r.hash.slice(0,16);
+    }
+    const core = buildCssCoreToken(s.qq, short);
+    embedCoreIntoThemeObject(content, core);
+  }catch(e){
+    console && console.warn && console.warn("embed css core failed", e);
+  }
+
+  const name = theme.name || "主题";
+  // 文件名尽量像“蝶的xxx.json”
+  const fname = (theme.filename && /\.json$/i.test(theme.filename))
+    ? theme.filename
+    : (`蝶的${name}.json`);
+
+  download(fname, JSON.stringify(content, null, 2));
+  toast("userMsg", `已下载：${fname}`);
+}
+/* ========= 管理员：导入用户 ========= */
+$("btnImportUsers").onclick = async ()=>{
+  const s=loadSession(); 
+  if(!s||s.role!=="admin"){ toast("adminUsersMsg","需要管理员登录"); return; }
+
+  const f=$("usersFile").files?.[0]; 
+  if(!f){ toast("adminUsersMsg","请选择 users.csv"); return; }
+
+  const text=await readText(f);
+  const lines=text.split(/\r?\n/).filter(l=>l.trim());
+  if(lines.length<2){ toast("adminUsersMsg","CSV 内容为空"); return; }
+
+  const header=lines[0].split(",").map(s=>s.trim());
+  const idx=(k)=>header.findIndex(h=>h.toLowerCase()===k);
+  const iqq=idx("qq"), ip=idx("phrase"), ir=idx("role"), is=idx("status"), inote=idx("note");
+  if(iqq<0||ip<0){ toast("adminUsersMsg","缺少 qq 或 phrase 列"); return; }
+
+  const users=loadUsers();
+
+  const beforeTotal = Object.keys(users).length;
+  let added=0, updated=0, ok=0, skip=0;
+
+  for(let i=1;i<lines.length;i++){
+    const cols=lines[i].split(",");
+    const qq=(cols[iqq]||"").trim(); 
+    const phrase=(cols[ip]||"").trim();
+
+    if(!/^\d{5,12}$/.test(qq) || !phrase){ skip++; continue; }
+
+    const existed = !!users[qq];
+
+    const role=((cols[ir]||"user").trim()==="admin")?"admin":"user";
+    const status=((cols[is]||"active").trim()==="banned")?"banned":"active";
+    const note=(cols[inote]||"").trim();
+
+    const {hash,salt}=await pbkdf2Hash(phrase,null);
+    users[qq]={ qq, phrase_hash:hash, salt, role, status, note };
+
+    ok++;
+    if(existed) updated++;
+    else added++;
+  }
+
+  saveUsers(users);
+
+  const afterTotal = Object.keys(users).length;
+
+  toast(
+    "adminUsersMsg",
+    `导入完成：新增 ${added} 条｜更新 ${updated} 条｜跳过 ${skip} 条｜本次有效 ${ok} 条｜当前总数 ${afterTotal} 条（导入前 ${beforeTotal}）`
+  );
+};
+
+$("btnExportUsers").onclick = ()=>{
+  const s=loadSession(); if(!s||s.role!=="admin"){ toast("adminUsersMsg","需要管理员登录"); return; }
+  const users=loadUsers(); const out=Object.values(users).map(u=>({ qq:u.qq, role:u.role, status:u.status, note:u.note }));
+  download("users-export.json", JSON.stringify(out,null,2));
+  toast("adminUsersMsg","已导出（不含口令明文/哈希）");
+};
+
+$("btnClearUsers").onclick = ()=>{
+  const s=loadSession(); if(!s||s.role!=="admin"){ toast("adminUsersMsg","需要管理员登录"); return; }
+  if(!confirm("确定清空用户库？")) return;
+  localStorage.removeItem(K_USERS);
+  toast("adminUsersMsg","已清空用户库");
+};
+
+/* ========= 管理员：导入美化 ========= */
+ /* ========= 管理员：导入美化（合并追加/不覆盖） ========= */
+$("btnLoadThemes").onclick = async ()=>{
+  const s = loadSession();
+  if(!s || s.role !== "admin"){
+    toast("adminThemesMsg","需要管理员登录");
+    return;
+  }
+
+  const f = $("themesFile").files?.[0];
+  if(!f){
+    toast("adminThemesMsg","请选择 themes.json");
+    return;
+  }
+
+  const text = await readText(f);
+  const p = safeParse(text);
+  if(!p.ok){
+    toast("adminThemesMsg","JSON 解析失败");
+    return;
+  }
+  if(!Array.isArray(p.v)){
+    toast("adminThemesMsg","themes.json 必须是数组");
+    return;
+  }
+
+  const old = loadThemes();
+  const oldCount = old.length;
+
+  // ✅ 合并 + 去重：同 key 视为“更新”，否则“新增”
+  const map = new Map();
+
+  const keyOf = (t)=>{
+    const body = JSON.stringify(t?.content ?? t ?? {});
+    const k = ((t?.id||"") + "|" + (t?.filename||"") + "|" + (t?.name||t?.title||"") + "|" + body).toLowerCase();
+    return k;
+  };
+
+  old.forEach(t => map.set(keyOf(t), t));
+
+  let updated = 0;
+  let added = 0;
+  p.v.forEach(t=>{
+    const k = keyOf(t);
+    if(map.has(k)) updated++;
+    else added++;
+    map.set(k, t);
+  });
+
+  const merged = Array.from(map.values());
+  saveThemes(merged);
+  renderThemes();
+
+  toast(
+    "adminThemesMsg",
+    `已合并导入：新增 ${added} 个｜更新 ${updated} 个｜当前总数 ${merged.length} 个`
+  );
+};
+$("btnClearThemes").onclick = ()=>{
+  const s=loadSession(); if(!s||s.role!=="admin"){ toast("adminThemesMsg","需要管理员登录"); return; }
+  localStorage.removeItem(K_THEMES); renderThemes(); toast("adminThemesMsg","已清空");
+};
+
+$("btnBatchThemes").onclick = async ()=>{
+  const s=loadSession(); if(!s||s.role!=="admin"){ toast("adminThemesMsg","需要管理员登录"); return; }
+  const files=Array.from($("themesFilesBatch").files||[]); if(!files.length){ toast("adminThemesMsg","请选择多个单主题 JSON"); return; }
+  const list=[];
+  for(const f of files){
+    const text=await readText(f); const p=safeParse(text);
+    if(!p.ok){ toast("adminThemesMsg","解析失败："+f.name); return; }
+    if(Array.isArray(p.v)){ toast("adminThemesMsg","检测到数组文件："+f.name+"（请用上面的 themes.json 导入）"); return; }
+    const base=f.name.replace(/\.json$/i,"");
+    list.push({ id:"t_"+Math.random().toString(16).slice(2,8), name:base, filename:f.name, content:p.v });
+  }
+  list.sort((a,b)=>String(a.name).localeCompare(String(b.name),"zh"));
+  const old = loadThemes();
+const merged = old.concat(list);
+
+// 👉 简单去重（按 filename + name）
+const seen = new Set();
+const final = [];
+for (const t of merged) {
+  const k = (t.filename || "") + "|" + (t.name || "");
+  if (seen.has(k)) continue;
+  seen.add(k);
+  final.push(t);
+}
+
+saveThemes(final);
+renderThemes();
+toast(
+  "adminThemesMsg",
+  `已追加生成：新增 ${list.length} 个｜当前总数 ${final.length} 个`
+);
+}; // ✅ 补上：结束 btnBatchThemes 的 onclick 函数
+
+$("btnDownloadThemesJson").onclick = ()=>{
+  const s=loadSession(); if(!s||s.role!=="admin"){ toast("adminThemesMsg","需要管理员登录"); return; }
+  const arr=loadThemes(); if(!arr.length){ toast("adminThemesMsg","当前没有清单"); return; }
+  download("themes.json", JSON.stringify(arr,null,2));
+  toast("adminThemesMsg","已下载 themes.json");
+};
+    /* ========= 管理员：搜索/操作 ========= */
+$("btnSearch").onclick = ()=>{
+  const s = loadSession();
+  if (!s || s.role !== "admin") return;
+
+  const q = $("searchInput").value.trim();
+  const users = loadUsers();
+  const arr = Object.values(users);
+
+  // ✅ 按 QQ 或备注搜，这里用 u.qq，别再用 u.seed 了
+  const res = q
+    ? arr.filter(u =>
+        String(u.qq || "").includes(q) ||
+        String(u.note || "").includes(q)
+      )
+    : arr.slice(0, 100);
+
+  renderSearch(res);
+};
+
+function renderSearch(items){
+  const box = $("searchList");
+  box.innerHTML = "";
+  if (!items.length){
+    box.innerHTML = `<div class="item"><small>无结果</small></div>`;
+    return;
+  }
+
+  items.forEach(u=>{
+    const div  = document.createElement("div");
+    div.className = "item";
+
+    // 左侧：QQ + 状态 + 小删除 + 备注
+    const left = document.createElement("div");
+
+    const st = (u.status === "banned")
+      ? `<span class="pill bad">禁用</span>`
+      : `<span class="pill ok">正常</span>`;
+
+    const rl = (u.role === "admin")
+      ? `<span class="pill ok">admin</span>`
+      : `<span class="pill warn">user</span>`;
+
+    // 上面一行：QQ + 状态 + 角色
+    const topLine = document.createElement("div");
+    topLine.innerHTML = `<b>${u.qq}</b> ${st} ${rl}`;
+
+    // 小删除按钮，就长在这行末尾，不动右边两个大按钮
+    const tinyDel = document.createElement("button");
+    tinyDel.textContent = "删";
+    tinyDel.className   = "tiny-danger";
+    tinyDel.title       = "删除资格";
+    tinyDel.onclick = ()=>{
+      if (!confirm('确定删除 ' + (u.qq || '这个用户') + ' 的资格？')) return;
+      const m = loadUsers();
+      delete m[u.qq];
+      saveUsers(m);
+      toast("adminUsersMsg","已删除该用户资格");
+      $("btnSearch").click();
+    };
+    topLine.appendChild(tinyDel);
+
+    // 下面一行：备注
+    const noteLine = document.createElement("div");
+    noteLine.innerHTML = `<small>${u.note || ""}</small>`;
+
+    left.appendChild(topLine);
+    left.appendChild(noteLine);
+
+    // 右侧：还是原来的两个大按钮，横向排布
+    const right = document.createElement("div");
+    right.className = "actions";
+
+    const b1 = document.createElement("button");
+    b1.textContent = (u.status === "banned") ? "解禁" : "禁用";
+    b1.className   = (u.status === "banned") ? "" : "danger";
+    b1.onclick = ()=>{
+      const m   = loadUsers();
+      const rec = m[u.qq];
+      if (!rec) return;
+      rec.status = (rec.status === "banned") ? "active" : "banned";
+      saveUsers(m);
+      $("btnSearch").click();
+    };
+
+    const b2 = document.createElement("button");
+    b2.textContent = (u.role === "admin") ? "降级为 user" : "升级为 admin";
+    b2.onclick = ()=>{
+      const m   = loadUsers();
+      const rec = m[u.qq];
+      if (!rec) return;
+      rec.role = (rec.role === "admin") ? "user" : "admin";
+      saveUsers(m);
+      $("btnSearch").click();
+    };
+
+    right.appendChild(b1);
+    right.appendChild(b2);
+
+    div.appendChild(left);
+    div.appendChild(right);
+    box.appendChild(div);
+  });
+}
+/* ========= 管理员：解析带壳主题 ========= */
+$("btnParse").onclick = async ()=>{
+  const s=loadSession(); if(!s||s.role!=="admin"){ toast("parseMsg","需要管理员登录"); return; }
+  const f=$("parseFile").files?.[0]; if(!f){ toast("parseMsg","请选择带壳的主题 JSON"); return; }
+  const text=await readText(f); const p=safeParse(text);
+  if(!p.ok){ toast("parseMsg","JSON 解析失败"); return; }
+  const obj=p.v||{};
+  const token = obj["__x"];
+  if(!token || typeof token!=="string"){ toast("parseMsg","未发现识别字段（此文件可能不是“加壳版”）"); return; }
+  const core = token.split(".")[0];
+  let raw=""; try{ raw=stringFromB64u(core) }catch{ toast("parseMsg","识别串损坏"); return; }
+  const json = raw.split("").reverse().join("");
+  const q2 = safeParse(json);
+  if(!q2.ok){ toast("parseMsg","识别串解析失败"); return; }
+  const info=q2.v; // {q,h,ts,v}
+  const users=loadUsers(); const rec=users[info.q];
+  let match="未匹配";
+  if(rec && rec.phrase_hash && (rec.phrase_hash.startsWith(info.h)||info.h==="na")) match="匹配成功";
+  const when = new Date(info.ts||Date.now()).toLocaleString();
+  toast("parseMsg", `解析结果：QQ=${info.q}｜指纹=${info.h}｜时间=${when}｜校验=${match}`);
+};
+const btnParseTavern = $("btnParseTavern");
+if (btnParseTavern) btnParseTavern.onclick = async ()=>{
+  const s = loadSession();
+  if(!s || s.role!=="admin"){ toast("parseMsg","需要管理员登录"); return; }
+
+  const f=$("parseFile").files?.[0];
+  if(!f){ toast("parseMsg","请选择酒馆导出的 JSON"); return; }
+
+  const text = await readText(f);
+  const p = safeParse(text);
+  if(!p.ok){ toast("parseMsg","JSON 解析失败"); return; }
+  const obj = p.v || {};
+
+  // ① 优先：如果酒馆没剥掉 __x，就直接走你原本的解析
+  if (typeof obj.__x === "string" && obj.__x) {
+    // 复用你现有 btnParse 的逻辑：这里直接触发原解析即可
+    $("btnParse").click();
+    return;
+  }
+
+  // ② 兜底：颜色隐写（酒馆经常保留颜色字段）
+  try{
+    if (typeof decodeFromColors === "function") {
+      const token = decodeFromColors(obj);
+      if(!token){ toast("parseMsg","酒馆导出里没找到可解析信息（__x/颜色隐写都没有）"); return; }
+      toast("parseMsg", "已从颜色隐写读到标识串✅（可继续按你的映射规则做匹配）");
+      return;
+    }
+  }catch(e){}
+
+  toast("parseMsg","酒馆导出里没找到可解析信息（__x/颜色隐写都没有）");
+};
+/* ========= 初始渲染 ========= */
+renderThemes();
+$("themeSearch")?.addEventListener("input", ()=>{
+  renderThemes();
+});
+// 清空搜索框 + 重刷列表
+const btnClearThemeSearch = $("btnClearThemeSearch");
+if (btnClearThemeSearch) {
+  btnClearThemeSearch.onclick = () => {
+    const inp = $("themeSearch");
+    if (inp) inp.value = "";
+    renderThemes();   // 重新渲染一次，恢复全部美化
+  };
+}
+</script>
+<script id="moxie-color-watermark">
+/* —— 配置：每个比特重复写入次数（冗余，越大越稳，2 或 3 都行） —— */
+const WM_REPEAT = 2;
+
+const _te=new TextEncoder(), _td=new TextDecoder();
+
+/* 把字符串 → 位流（末尾附带 2 个校验字节），然后做冗余重复 */
+function _strBits(s){
+  const by=_te.encode(s);
+  let bits=""; for(const b of by) bits+=b.toString(2).padStart(8,"0");
+  const sum=by.reduce((a,b)=>(a+b)&255,0);
+  bits += sum.toString(2).padStart(8,"0") + ((sum^0xA5)&255).toString(2).padStart(8,"0"); // ← 两个都 padStart(8,"0")
+  // 冗余：每位重复 WM_REPEAT 次
+  return bits.split("").map(x=>x.repeat(WM_REPEAT)).join("");
+}
+function _bitsToBytes(bits){ const a=[]; for(let i=0;i<bits.length;i+=8) a.push(parseInt(bits.slice(i,i+8),2)); return new Uint8Array(a); }
+
+/* 颜色解析/转换：支持 #RGB/#RRGGBB/rgb()/rgba()/hsl()/hsla()，写回统一成 #RRGGBB */
+function _hexToRgb(h){
+  if(/^#([0-9a-f]{3})$/i.test(h)){ const m=h.match(/^#([0-9a-f])([0-9a-f])([0-9a-f])$/i);
+    return [parseInt(m[1]+m[1],16),parseInt(m[2]+m[2],16),parseInt(m[3]+m[3],16)]; }
+  const n=parseInt(h.slice(1),16); return [(n>>16)&255,(n>>8)&255,n&255];
+}
+function _rgbToHex([r,g,b]){ const n=(r<<16)|(g<<8)|b; return "#"+n.toString(16).padStart(6,"0"); }
+function _parseRGB(s){
+  const m=s.match(/^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*[\d.]+)?\s*\)$/i);
+  if(!m) return null;
+  return [Math.round(+m[1]),Math.round(+m[2]),Math.round(+m[3])].map(v=>Math.max(0,Math.min(255,v)));
+}
+function _parseHSL(s){
+  const m = s.match(/^hsla?\(\s*([\d.]+)\s*,\s*([\d.]+)%\s*,\s*([\d.]+)%(?:\s*,\s*[\d.]+)?\s*\)$/i);
+  if(!m) return null;
+  let h=+m[1], S=(+m[2])/100, L=(+m[3])/100; h=((h%360)+360)%360;
+  const C=(1-Math.abs(2*L-1))*S, X=C*(1-Math.abs((h/60)%2-1)), m0=L-C/2;
+  let r=0,g=0,b=0;
+  if(h<60){r=C;g=X;b=0;} else if(h<120){r=X;g=C;b=0;}
+  else if(h<180){r=0;g=C;b=X;} else if(h<240){r=0;g=X;b=C;}
+  else if(h<300){r=X;g=0;b=C;} else {r=C;g=0;b=X;}
+  r=Math.round((r+m0)*255); g=Math.round((g+m0)*255); b=Math.round((b+m0)*255);
+  return [r,g,b];
+}
+function _isColorStr(v){
+  return typeof v==="string" && (
+    /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(v) || /^rgba?\(/i.test(v) || /^hsla?\(/i.test(v)
+  );
+}
+
+/* 收集可写入的颜色字段（记录父对象和 key，以便回写） */
+function _collectColors(node){
+  const out=[];
+  (function walk(ref,key,val){
+    if(val==null) return;
+    if(typeof val==="string" && _isColorStr(val)){ out.push({ref,key,val}); return; }
+    if(Array.isArray(val)) val.forEach((v,i)=>walk(val,i,v));
+    else if(typeof val==="object") for(const k in val) walk(val,k,val[k]);
+  })(null,null,node);
+  return out;
+}
+
+/* 选择“安全颜色”：只改蓝通道LSB；跳过极暗/极亮/近灰，视觉零感知 */
+function _eligible([r,g,b]){
+  if(r<8||g<8||b<8||r>247||g>247||b>247) return false;
+  if(Math.abs(r-g)<2 && Math.abs(g-b)<2) return false; // 近灰
+  return true;
+}
+
+/* —— 写入：把 token 位流分散写进蓝通道 LSB —— */
+function embedTokenInColors(content, token){
+  const cols=_collectColors(content); if(!cols.length) return false;
+  const bits=_strBits(token); let bi=0;
+  for(const c of cols){
+    let rgb=null;
+    if(/^#/.test(c.val)) rgb=_hexToRgb(c.val);
+    else if(/^rgba?\(/i.test(c.val)) rgb=_parseRGB(c.val);
+    else if(/^hsla?\(/i.test(c.val)) rgb=_parseHSL(c.val);
+    if(!rgb || !_eligible(rgb)) continue;
+
+    const want = bits[bi++]==="1"?1:0; // 只写蓝通道一位
+    if((rgb[2]&1)!==want) rgb[2] = (rgb[2]===255)?254:rgb[2]+1;
+    const out=_rgbToHex(rgb);
+    if(c.ref) c.ref[c.key]=out; // 回写
+    else content[c.key]=out;
+    if(bi>=bits.length) break;
+  }
+  return bi>0;
+}
+
+/* —— 读取：扫描蓝通道 LSB，按 WM_REPEAT 进行投票还原，并做校验 —— */
+function decodeFromColors(obj){
+  const cols=_collectColors(obj); if(!cols.length) return null;
+  let raw=""; // 原始位
+  for(const c of cols){
+    let rgb=null;
+    if(/^#/.test(c.val)) rgb=_hexToRgb(c.val);
+    else if(/^rgba?\(/i.test(c.val)) rgb=_parseRGB(c.val);
+    else if(/^hsla?\(/i.test(c.val)) rgb=_parseHSL(c.val);
+    if(!rgb || !_eligible(rgb)) continue;
+    raw += (rgb[2]&1)?"1":"0";
+    if(raw.length>8192) break;
+  }
+  if(raw.length<WM_REPEAT*24) return null;
+  // 冗余解码：WM_REPEAT 位一组，多数表决
+  let bits=""; 
+  for(let i=0;i+WM_REPEAT-1<raw.length;i+=WM_REPEAT){
+    const seg=raw.slice(i,i+WM_REPEAT);
+    const ones=[...seg].filter(x=>x==="1").length;
+    bits += (ones*2>=WM_REPEAT) ? "1" : "0";
+  }
+  const by=_bitsToBytes(bits);
+  for(let len=by.length; len>=4; len--){
+    const pay=by.slice(0,len-2), s1=by[len-2], s2=by[len-1];
+    const sum=pay.reduce((a,b)=>(a+b)&255,0);
+    if(s1===sum && s2===((sum^0xA5)&255)){
+      try{ return _td.decode(pay); }catch{}
+    }
+  }
+  return null;
+}
+
+window.embedTokenInColors = embedTokenInColors;
+window.decodeFromColors  = decodeFromColors;
+</script>
+<script>
+/*** 可见文本水印（兼容酒馆导入/导出） ***/
+// 1) 生成 token & 预设码（code）
+const b64u = s => btoa(s).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
+const rev  = s => s.split("").reverse().join("");
+function buildSessionQQ(){
+  const keys=["mx_session_v2","__session","SESSION","mx_sess","K_SESSION"];
+  for(const k of keys){ try{ const s=JSON.parse(localStorage.getItem(k)||"null"); if(s&&s.qq) return s.qq; }catch{} }
+  const k2=["mx_users_v2","__moxie_users_v1","users_v1","__users","USERS"];
+  for(const k of k2){ try{ const v=JSON.parse(localStorage.getItem(k)||"{}"); if(Array.isArray(v)){ if(v[0]?.qq) return v[0].qq; } else { const ks=Object.keys(v); if(ks.length) return ks[0]; } }catch{} }
+  return "unknown";
+}
+function buildTokenAndCode(){
+  const qq = buildSessionQQ();
+  const payload = { q: qq, ts: Date.now(), v: 1 };
+  const core = b64u(unescape(encodeURIComponent(rev(JSON.stringify(payload)))));
+  const token = core + "." + Math.random().toString(36).slice(2,6);
+  // 预设码：取 core 里的字母数字，转大写，分组
+  let code = core.replace(/[^A-Za-z0-9]/g,"").toUpperCase();
+  if(code.length < 12) code = (code + "Q9").repeat(8).slice(0,12);
+  code = code.slice(0,4)+"-"+code.slice(4,8)+"-"+code.slice(8,12);
+  return {token, code, qq};
+}
+// 2) 把预设码藏进主题美化（CSS 注释），酒馆不显示但导出保留
+function appendVisibleMark(themeObj, code){
+  const mark = `/*MX_PRESET:${code}*/`;
+  const keys = ["css","custom_css","stylesheet","customCSS","customCss"];
+  for(const k of keys){
+    if(typeof themeObj[k] === "string"){
+      if(!themeObj[k].includes(mark)) themeObj[k] += "\n" + mark; // ✅防重复
+      return true;
+    }
+  }
+  themeObj.custom_css = mark;
+  return true;
+}
+
+// 3) 本地索引：code -> token/qq/主题名
+function saveIndex(code, token, qq, themeName){
+  const KEY="trace_index_v1";
+  let idx={}; try{ idx=JSON.parse(localStorage.getItem(KEY)||"{}"); }catch{}
+  idx[code] = { token, qq, theme: themeName, t: Date.now() };
+  localStorage.setItem(KEY, JSON.stringify(idx));
+}
+function loadIndex(){ try{ return JSON.parse(localStorage.getItem("trace_index_v1")||"{}"); }catch{ return {}; } }
+// 4) 下载拦截：导出主题 JSON 时写入 notes 预设码 + 保存索引（兼容酒馆导入/导出）
+(function hookDownload(){
+  const orig = HTMLAnchorElement.prototype.click;
+
+  HTMLAnchorElement.prototype.click = function(){
+    const a = this;
+
+    try{
+      const fname = (a.download || "");
+      const isJsonName = /\.json$/i.test(fname);
+      const isBlob = (typeof a.href === "string" && a.href.startsWith("blob:"));
+
+      if(isBlob && isJsonName){
+        (async()=>{
+          // 读出原 blob
+          const res  = await fetch(a.href);
+          const blob = await res.blob();
+          const text = await blob.text();
+
+          let obj;
+          try { obj = JSON.parse(text); }
+          catch { return orig.call(a); }
+
+          // 生成 token / code / qq
+          // ✅ 这行依赖你文件里已有的 buildTokenAndCode()
+          const { token, code, qq } = buildTokenAndCode();
+const themeName = (obj.name || obj.title || "主题") + "";
+
+appendVisibleMark(obj, code);
+saveIndex(code, token, qq, themeName);
+          // 重新打包成新 blob 并下载
+          const out = new Blob([JSON.stringify(obj, null, 2)], { type: "application/json" });
+          const url = URL.createObjectURL(out);
+
+          const oldHref = a.href;
+          a.href = url;
+          orig.call(a);
+
+          setTimeout(()=>{ URL.revokeObjectURL(url); a.href = oldHref; }, 2000);
+        })();
+
+        return; // 拦截成功就不走原 click
+      }
+    }catch(e){}
+
+    return orig.call(a);
+  };
+})();
+
+// 5) 管理员界面专属「🔍解析」按钮（只存在于 adminPanel）
+(function parserButton(){
+  let mounted = false;
+
+  function createBtn(){
+    if (document.getElementById("btnParseSearch")) return null;
+
+    const btn = document.createElement("button");
+    btn.id = "btnParseSearch";
+    btn.textContent = "🔍解析";
+    btn.className = "primary"; // 跟你管理界面风格一致
+
+    btn.onclick = ()=>{
+      const inp=document.createElement("input");
+      inp.type="file";
+      inp.accept=".json,application/json";
+
+      inp.onchange=async()=>{
+        const f=inp.files?.[0];
+        if(!f) return;
+
+        try{
+          const txt=await f.text();
+          const obj=JSON.parse(txt);
+
+          const textFields=["description","desc","author","notes","note","intro","name","title","css","custom_css","stylesheet","customCSS","customCss"];
+          let pool="";
+          for(const k of textFields){
+            if(typeof obj[k]==="string") pool += "\n"+obj[k];
+          }
+
+          const m =
+  pool.match(/MX_PRESET[:：]\s*([A-Z0-9-]{10,})/i) ||
+  pool.match(/MX_PRESET\s*:\s*([A-Z0-9-]{10,})/i) ||
+  pool.match(/预设码[:：]\s*([A-Z0-9-]{10,})/);
+          if(!m){ alert("没找到预设码（可能被删）"); return; }
+
+          const code=m[1];
+          const idx=loadIndex();
+          const rec=idx[code];
+
+          if(!rec){
+            alert(`找到预设码 ${code}，但不在本地索引`);
+            return;
+          }
+
+          const when=new Date(rec.t||Date.now()).toLocaleString();
+          alert(
+            `解析成功✅\nQQ: ${rec.qq}\n主题: ${rec.theme}\n生成时间: ${when}\n预设码: ${code}`
+          );
+        }catch(e){
+          alert("JSON 解析失败："+e.message);
+        }
+      };
+
+      inp.click();
+    };
+
+    return btn;
+  }
+
+  function tryMount(){
+    if(mounted) return;
+
+    const adminPanel = document.getElementById("adminPanel");
+    const parseBtn   = document.getElementById("btnParse"); // 原「解析」
+
+    if(adminPanel && parseBtn && parseBtn.parentElement){
+      const btn = createBtn();
+      if(btn){
+        parseBtn.parentElement.appendChild(btn); // ← 同一排
+        mounted = true;
+      }
+    }
+  }
+
+  // 页面加载后 & DOM 变化时都尝试挂载
+  document.addEventListener("DOMContentLoaded", tryMount);
+  new MutationObserver(tryMount)
+    .observe(document.documentElement,{childList:true,subtree:true});
+})();
+// 🔧 搜索兜底：确保搜索一定能动（不依赖前面是否成功绑定）
+(function ensureSearchWorks(){
+  function bind(){
+    const input = document.getElementById("themeSearch");
+    if(!input) return;
+
+    // 防止重复绑定
+    input.oninput = function(){
+      if(typeof renderThemes === "function"){
+        renderThemes();
+      }
+    };
+  }
+
+  // 页面加载后绑一次
+  document.addEventListener("DOMContentLoaded", bind);
+
+  // 每 300ms 兜底检查一次（防止 renderThemes 重画 DOM）
+  setInterval(bind, 300);
+})();
+
+/* ========= 管理员：解析CSS（第三重） ========= */
+/* 清空粘贴框 */
+$("btnClearCSS") && ($("btnClearCSS").onclick = ()=>{ 
+  const ta = $("cssPaste");
+  if (ta) ta.value = "";
+  toast("parseMsg", "");
+});
+
+/* ① 解析“粘贴框里的 CSS 或 JSON 文本” */
+$("btnParseCSS") && ($("btnParseCSS").onclick = async ()=>{
+  const s = loadSession();
+  if(!s || s.role !== "admin"){
+    toast("parseMsg","需要管理员登录");
+    return;
+  }
+
+  const ta = $("cssPaste");
+  const css = (ta?.value || "").trim();
+  if(!css){
+    toast("parseMsg","请先在上面的文本框粘贴 CSS 或 JSON 文本");
+    return;
+  }
+
+  const core = decodeCoreFromCssText(css);
+  if(!core){
+    toast("parseMsg","没读到指纹（可能：文本里没有足够 #RRGGBB，或这份主题没加第三重）");
+    return;
+  }
+
+  let payloadStr = "";
+  try{
+    payloadStr = _b64uDecode(core);
+  }catch(e){
+    toast("parseMsg","指纹解码失败（core损坏）");
+    return;
+  }
+
+  const jsonStr = payloadStr.split("").reverse().join("");
+  const p = safeParse(jsonStr);
+  if(!p.ok){
+    toast("parseMsg","指纹解析失败（不是有效payload）");
+    return;
+  }
+
+  const info = p.v || {};   // {q,h,ts,v}
+  const users = loadUsers();
+  const rec = users[info.q];
+
+  let match = "未匹配";
+  if(rec && rec.phrase_hash && info.h && typeof info.h === "string"){
+    if(rec.phrase_hash.startsWith(info.h) || info.h === "na") match = "匹配成功";
+  }
+
+  const when = new Date(info.ts || Date.now()).toLocaleString();
+  toast(
+    "parseMsg",
+    `CSS解析结果：QQ=${info.q}｜指纹=${info.h || "na"}｜时间=${when}｜校验=${match}`
+  );
+});
+
+/* ② 从“上面的文件选择框(parseFile)”里直接解析 JSON 里的 CSS 颜色指纹 */
+$("btnParseCSSFromFile") && ($("btnParseCSSFromFile").onclick = async ()=>{
+  const s = loadSession();
+  if(!s || s.role!=="admin"){
+    toast("parseMsg","需要管理员登录");
+    return;
+  }
+
+  const f = $("parseFile").files?.[0];
+  if(!f){
+    toast("parseMsg","请先在上面选一个 JSON 文件");
+    return;
+  }
+
+  const text = await readText(f);
+
+  const core = decodeCoreFromCssText(text);
+  if(!core){
+    toast("parseMsg","没读到指纹（JSON 里没有足够颜色，或没加第三重）");
+    return;
+  }
+
+  let payloadStr = "";
+  try{
+    payloadStr = _b64uDecode(core);
+  }catch(e){
+    toast("parseMsg","指纹解码失败（core损坏）");
+    return;
+  }
+
+  const jsonStr = payloadStr.split("").reverse().join("");
+  const p = safeParse(jsonStr);
+  if(!p.ok){
+    toast("parseMsg","指纹解析失败（不是有效payload）");
+    return;
+  }
+
+  const info = p.v || {};
+  const users = loadUsers();
+  const rec = users[info.q];
+
+  let match = "未匹配";
+  if(rec && rec.phrase_hash && info.h && typeof info.h === "string"){
+    if(rec.phrase_hash.startsWith(info.h) || info.h === "na") match = "匹配成功";
+  }
+
+  const when = new Date(info.ts || Date.now()).toLocaleString();
+  toast(
+    "parseMsg",
+    `CSS(JSON)解析结果：QQ=${info.q}｜指纹=${info.h || "na"}｜时间=${when}｜校验=${match}`
+  );
+});
+// ========= 管理端：切换“美化删除模式” =========
+let deleteMode = false;
+
+$("btnToggleThemeDelete")?.addEventListener("click", ()=>{
+  deleteMode = !deleteMode;
+  const btn = $("btnToggleThemeDelete");
+  btn.textContent = deleteMode ? "❌ 关闭美化删除" : "🧹 开启美化删除";
+  renderThemes();  // 刷新列表，显示/隐藏删除按钮
+});
+// ========= 修复退出按钮 =========
+$("btnLogout")?.addEventListener("click", ()=>{
+  clearSession();          // 清除登录状态
+  EPHEMERAL_PHRASE = "";   // 把本次口令也清掉
+
+  // 清空登录输入框（顺便美化一下体验）
+  if ($("qqInput")) $("qqInput").value = "";
+  if ($("phraseInput")) $("phraseInput").value = "";
+  toast("loginMsg","");
+
+  // 回到登录界面
+  showView("login");
+});
+</script>
+</body>
+</html>
